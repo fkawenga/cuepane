@@ -1,0 +1,19 @@
+[LOOK AT CAMERA]
+
+Welcome to CuePane. This sample script stays on your computer.
+
+Press space to pause. Use the up and down arrows to change your reading speed.
+
+...
+
+[SHOW DEMO]
+
+Section breaks help you move between ideas without searching through the whole script.
+
+Press J for the next section, or K to go back.
+
+...
+
+[WRAP UP]
+
+Keep your script simple. Speak naturally. Make a short test recording before recording your full presentation.
