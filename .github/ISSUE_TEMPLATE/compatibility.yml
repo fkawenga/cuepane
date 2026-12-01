@@ -1,0 +1,35 @@
+name: Recording compatibility report
+description: Report what happens with your recorder and capture mode.
+title: "[Compatibility]: "
+body:
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+    validations:
+      required: true
+  - type: input
+    id: recorder
+    attributes:
+      label: Recorder and version
+    validations:
+      required: true
+  - type: input
+    id: capture
+    attributes:
+      label: Capture mode (display, app window, or tab)
+    validations:
+      required: true
+  - type: input
+    id: cuepane
+    attributes:
+      label: CuePane version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Result in the saved recording
+      description: Was the script visible, absent, or replaced by a blank rectangle? Use synthetic content only.
+    validations:
+      required: true

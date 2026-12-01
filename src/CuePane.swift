@@ -1,4 +1,4 @@
-// CuePane — a teleprompter that hides itself from screen recordings.
+// CuePane — a floating, local-first teleprompter. Capture exclusion is recorder-dependent.
 //
 // Build:   make build
 // Run:     ./CuePane               (reads ~/Documents/prompter.txt)
@@ -12,6 +12,7 @@
 // Capture exclusion is requested but depends on macOS and recorder API.
 
 import Cocoa
+import UniformTypeIdentifiers
 
 // MARK: - Panel that can take keys while borderless
 
@@ -79,12 +80,22 @@ final class PrompterView: NSView {
         textView.maxSize = NSSize(width: w, height: .greatestFiniteMagnitude)
         textView.textContainer?.containerSize =
             NSSize(width: w - 68, height: .greatestFiniteMagnitude)
+        let oldMax = max(1, textView.frame.height - scrollView.contentView.bounds.height)
+        let progress = scrollView.contentView.bounds.origin.y / oldMax
         textView.setFrameSize(NSSize(width: w, height: textView.frame.height))
+        if let tc = textView.textContainer, let lm = textView.layoutManager {
+            lm.ensureLayout(for: tc)
+            textView.setFrameSize(NSSize(width: w, height: lm.usedRect(for: tc).height + 120))
+        }
+        indexBreaks(rawText)
+        scrollTo(progress * max(0, textView.frame.height - scrollView.contentView.bounds.height))
     }
 
     // MARK: text
 
-    func load(_ raw: String) {
+    func load(_ raw: String, preservePosition: Bool = false) {
+        let previousY = scrollView.contentView.bounds.origin.y
+        let previousHeight = max(1, textView.frame.height - scrollView.contentView.bounds.height)
         let body = NSMutableAttributedString()
         let para = NSMutableParagraphStyle()
         para.lineSpacing = fontSize * 0.42
@@ -120,7 +131,8 @@ final class PrompterView: NSView {
                                          height: used.height + 120))
         }
         indexBreaks(raw)
-        scrollTo(0)
+        let newHeight = max(0, textView.frame.height - scrollView.contentView.bounds.height)
+        scrollTo(preservePosition ? previousY / previousHeight * newHeight : 0)
     }
 
     private func indexBreaks(_ raw: String) {
@@ -144,7 +156,7 @@ final class PrompterView: NSView {
         guard playing else { lastTick = 0; return }
         let now = CACurrentMediaTime()
         if lastTick == 0 { lastTick = now; return }
-        let dy = speed * CGFloat(now - lastTick)
+        let dy = speed * CGFloat(min(now - lastTick, 0.1))
         lastTick = now
         scrollTo(scrollView.contentView.bounds.origin.y + dy)
     }
@@ -174,14 +186,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: KeyPanel!
     var view: PrompterView!
     var dim: CGFloat = 0.88
+    var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        let screen = NSScreen.main!.frame
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = "CuePane"
+        let menu = NSMenu()
+        for (title, action, key) in [("Show prompter", #selector(showPrompter), ""),
+                                     ("Open script…", #selector(chooseScript), "o"),
+                                     ("Play / pause", #selector(togglePlayback), ""),
+                                     ("Restart", #selector(restartScript), "r"),
+                                     ("Quit CuePane", #selector(quitApp), "q")] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            menu.addItem(item)
+        }
+        statusItem.menu = menu
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let w: CGFloat = min(1000, screen.width * 0.62)
         let h: CGFloat = 330
         // centred horizontally, near the top so your eyes stay by the camera
-        let rect = NSRect(x: (screen.width - w) / 2,
-                          y: screen.height - h - 90,
+        let rect = NSRect(x: screen.minX + (screen.width - w) / 2,
+                          y: screen.maxY - h - 90,
                           width: w, height: h)
 
         panel = KeyPanel(contentRect: rect,
@@ -202,6 +228,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         view.rawText = readScript()
+        panel.title = "CuePane"
+    }
+
+    @objc func showPrompter() { panel.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func chooseScript() { openFile() }
+    @objc func togglePlayback() { view.playing.toggle() }
+    @objc func restartScript() { view.playing = false; view.scrollTo(0) }
+    @objc func quitApp() { NSApp.terminate(nil) }
+
+    func loadScript(at url: URL) {
+        view.playing = false
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NSError(domain: "CuePane", code: 1, userInfo: [NSLocalizedDescriptionKey: "This script is empty. Choose a text file with something to read."])
+            }
+            view.rawText = text
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Could not open your script"
+            alert.informativeText = error.localizedDescription + "\nTry a UTF-8 .txt or .md file."
+            alert.runModal()
+        }
     }
 
     func readScript() -> String {
@@ -210,6 +259,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ? (args[1] as NSString).expandingTildeInPath
             : (("~/Documents/prompter.txt") as NSString).expandingTildeInPath
         if let s = try? String(contentsOfFile: path, encoding: .utf8), !s.isEmpty { return s }
+        if args.count > 1 {
+            let alert = NSAlert()
+            alert.messageText = "Could not load the requested script"
+            alert.informativeText = "Check the file path and UTF-8 encoding. You can choose a different script with Open script in the CuePane menu."
+            alert.runModal()
+        }
         return """
         No script loaded.
 
@@ -223,12 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func openFile() {
         let p = NSOpenPanel()
-        p.allowedFileTypes = ["txt", "md"]
+        view.playing = false
+        p.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
         p.allowsMultipleSelection = false
-        if p.runModal() == .OK, let url = p.url,
-           let s = try? String(contentsOf: url, encoding: .utf8) {
-            view.rawText = s
-        }
+        if p.runModal() == .OK, let url = p.url { loadScript(at: url) }
     }
 
     func resize(dw: CGFloat, dh: CGFloat) {
@@ -245,7 +298,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class KeyHandlingApp: NSApplication {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown,
-           let d = delegate as? AppDelegate, let v = d.view {
+           modalWindow == nil, let d = delegate as? AppDelegate,
+           keyWindow === d.panel, let v = d.view,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch event.keyCode {
             case 49: v.playing.toggle(); return                       // space
@@ -254,8 +309,8 @@ final class KeyHandlingApp: NSApplication {
             default: break
             }
             switch chars {
-            case "=", "+": v.fontSize = min(96, v.fontSize + 2); v.load(v.rawText); return
-            case "-", "_": v.fontSize = max(14, v.fontSize - 2); v.load(v.rawText); return
+            case "=", "+": v.fontSize = min(96, v.fontSize + 2); v.load(v.rawText, preservePosition: true); return
+            case "-", "_": v.fontSize = max(14, v.fontSize - 2); v.load(v.rawText, preservePosition: true); return
             case "j": v.jump(1); return
             case "k": v.jump(-1); return
             case "r": v.playing = false; v.scrollTo(0); return

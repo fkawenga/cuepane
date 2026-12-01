@@ -14,10 +14,10 @@ Capture-exclusion reports should specify macOS version, recorder/version, captur
 
 ## Candidate improvements
 
-- Keyboard focus and screen-reader labels.
-- Responsive toolbar for smaller screens.
-- Clear native file-loading errors and live script reload.
-- Validate stored browser settings and always start paused.
+- Screen-reader and keyboard testing with real assistive technology.
+- Native window reflow and section navigation after resizing.
+- Live script reload and native preferences.
+- Recording compatibility reports across actual OS/recorder versions.
 - Shared documented script syntax and parser tests.
 
 By submitting code, you agree to contribute it under this repository's MIT license.
